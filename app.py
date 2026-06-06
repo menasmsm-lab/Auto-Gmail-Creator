@@ -8,17 +8,31 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support.ui import Select
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.proxy import Proxy, ProxyType
-from selenium.common.exceptions import *
+from selenium.common.exceptions import (
+    TimeoutException,
+    NoSuchElementException,
+    WebDriverException,
+    ElementNotInteractableException,
+)
 from webdriver_manager.chrome import ChromeDriverManager
 from webdriver_manager.firefox import GeckoDriverManager
 import time
 import random
 import datetime
+import logging
 import requests
+from requests.exceptions import RequestException, ConnectionError, Timeout
 import csv
 import string
 from fp.fp import FreeProxy
 from fake_useragent import UserAgent
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s [%(levelname)s] %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+logger = logging.getLogger(__name__)
 
 # Option for Auto User info generation
 AUTO_GENERATE_UERINFO = True
@@ -85,10 +99,12 @@ SITE_LIST = [
     'https://www.rachelbavaresco.com/',
     'https://lightning-bolt.webflow.io/'
 ]
-proxy_list = None
-with open("./data/Proxy_DB.csv", 'r') as proxy_list_file:
-    proxy_list = csv.reader(proxy_list_file)
-    proxy_list = list(proxy_list)
+proxy_list = []
+try:
+    with open("./data/Proxy_DB.csv", 'r') as proxy_list_file:
+        proxy_list = list(csv.reader(proxy_list_file))
+except (FileNotFoundError, IOError) as e:
+    logger.warning('Could not load Proxy_DB.csv: %s. Proxy fallback will not be available.', e)
 
 def generatePassword():
     chars = string.ascii_uppercase + string.ascii_lowercase + string.digits + string.punctuation
@@ -189,13 +205,15 @@ def setDriver():
     # https://pypi.org/project/free-proxy/
     try:
         random_proxy = FreeProxy(timeout=1).get()
-        print('################ Use FreeProxy library to get HTTP proxy ################')
-    except:
-        print('################ Use Proxy DB to get HTTP proxy ################')
+        logger.info('Use FreeProxy library to get HTTP proxy')
+    except Exception as e:
+        logger.warning('FreeProxy failed (%s), falling back to Proxy DB', e)
+        if not proxy_list:
+            raise RuntimeError('No proxy available: FreeProxy failed and Proxy_DB.csv is empty or missing') from e
         random_proxy = "http://"+ random.choice(proxy_list)[0]
 
     HTTP_PROXY = random_proxy
-    print(HTTP_PROXY)
+    logger.info('HTTP Proxy: %s', HTTP_PROXY)
     # HTTPS_PROXY = "https://user:pass@ip:port"
 
     # Proxy
@@ -230,7 +248,7 @@ def setDriver():
     # user_agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36" # Fixed agent
     # Please refer to this https://github.com/fake-useragent/fake-useragent
     user_agent = UserAgent(fallback="Mozilla/5.0 (Macintosh; Intel Mac OS X10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36").random
-    print(user_agent)
+    logger.info('User-Agent: %s', user_agent)
     # Set Browser Option
     options = ChromeOptions()
     # options = FirefoxOptions()
@@ -264,35 +282,36 @@ def main():
 
     if(AUTO_GENERATE_UERINFO):
         user_number = AUTO_GENERATE_NUMBER
-        print('################ Open First_Name_DB.csv ################')
+        logger.info('Open First_Name_DB.csv')
         try:
             first_name_file = open("./data/First_Name_DB.csv", 'r')
             first_names = csv.reader(first_name_file)
             first_names = list(first_names)
-        except:
-            print('################ Please check if First_Name_DB.csv exists ################')
-            quit()
+        except (FileNotFoundError, IOError, csv.Error) as e:
+            logger.error('Failed to open First_Name_DB.csv: %s', e)
+            raise SystemExit(1)
 
-        print('################ Open Last_Name_DB.csv ################')
+        logger.info('Open Last_Name_DB.csv')
         try:
             last_name_file = open("./data/Last_Name_DB.csv", 'r')
             last_names = csv.reader(last_name_file)
             last_names = list(last_names)
-        except:
-            print('################ Please check if Last_Name_DB.csv exists ################')
-            quit()
+        except (FileNotFoundError, IOError, csv.Error) as e:
+            logger.error('Failed to open Last_Name_DB.csv: %s', e)
+            raise SystemExit(1)
     else:
-        print('################ Open User.csv ################')
+        logger.info('Open User.csv')
         try:
             user_info_file = open("User.csv", 'r')
             user_infos = csv.reader(user_info_file)
             user_infos = list(user_infos)
             user_number = len(user_infos)
-        except:
-            print('################ Please check if User.csv exists ################')
-            quit()
+        except (FileNotFoundError, IOError, csv.Error) as e:
+            logger.error('Failed to open User.csv: %s', e)
+            raise SystemExit(1)
 
     while True:
+        driver = None
         try:
             # Check if the count reach to the maxium users.
             
@@ -300,14 +319,14 @@ def main():
                 break
 
             i = i + 1
-            print('################ User:', i,' ################')
+            logger.info('User: %d', i)
             if AUTO_GENERATE_UERINFO:
                 first_name = random.choice(first_names)[0]
                 last_name = random.choice(last_names)[0]
                 password = generatePassword()
                 birthday = str(random.randint(1,12)) + "/" + str(random.randint(1,28)) + "/" +  str(random.randint(1980,1999))
                 user_name_manual = ""
-                print(first_name + "\t" + last_name + "\t" + password + '\t' + birthday)
+                logger.info('%s\t%s\t%s\t%s', first_name, last_name, password, birthday)
             else:
                 row = user_infos[i]
                 if "Firstname" == row[0]:
@@ -317,16 +336,16 @@ def main():
                 last_name = row[1]
                 password = row[2]
                 birthday = row[3]
-                print(first_name + "\t" + last_name + "\t" + password + '\t' + birthday)
+                logger.info('%s\t%s\t%s\t%s', first_name, last_name, password, birthday)
             try:
                 user_name_manual = row[4]
-            except:
+            except (IndexError, NameError):
                 user_name_manual = ""
 
-            print('################ Initialize Chrome Driver ################')
+            logger.info('Initialize Chrome Driver')
             driver = setDriver()
 
-            print('################ Random Refer website to bypass Google Bot Detection ################')
+            logger.info('Random Refer website to bypass Google Bot Detection')
             if INCLUDE_REFER_URL:
                 random_url = random.choice(SITE_LIST)
                 driver.get(random_url)
@@ -335,30 +354,39 @@ def main():
             random_int = random.randint(1,4)
             if random_int ==  1:
 
-                print('################ Creat a google account article ################')
+                logger.info('Creat a google account article')
                 driver.get('https://support.google.com/accounts/answer/27441?hl=en')
                 WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH,'//*[@id="hcfe-content"]/section/div/div[1]/article/section/div/div[1]/div/div[2]/a[1]'))).click()
                 time.sleep(WAIT)
             elif random_int == 2:
-                print('################ Go to account page ################')
+                logger.info('Go to account page')
                 driver.get("https://accounts.google.com")
 
                 time.sleep(WAIT)
                 
-                print('################ Click "Create account" ################')
+                logger.info('Click "Create account"')
+                clicked = False
                 for selector in SELECTORS["create_account"]:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
-                print('################ Click "For my personal use" ################')
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.warning('Could not click "Create account" with any selector')
+
+                logger.info('Click "For my personal use"')
+                clicked = False
                 for selector in SELECTORS["for_my_personal_use"]:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.warning('Could not click "For my personal use" with any selector')
 
             elif random_int == 3:
                 driver.get('https://accounts.google.com/signup/v2/webcreateaccount?flowName=GlifWebSignIn&flowEntry=SignUp')
@@ -375,36 +403,40 @@ def main():
             while username_try < REQUEST_MAX_TRY:
                 time.sleep(WAIT*2)
 
-                print('################ 1st step of Creation Wizard. ################')
+                logger.info('1st step of Creation Wizard.')
 
 
-                print("################ Generate User Try: ", username_try+1, " ################")
+                logger.info('Generate User Try: %d', username_try+1)
                 # set the first name.
-                print('################ First Name ################')
+                logger.info('First Name: %s', first_name)
                 first_name_tag = WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['first_name'])))
                 first_name_tag.clear()
                 time.sleep(WAIT/2)
-                print(first_name)
                 first_name_tag.send_keys(first_name)
 
                 # set the surname.
-                print('################ Last Name ################')
+                logger.info('Last Name: %s', last_name)
                 last_name_tag = WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['last_name'])))
                 last_name_tag.clear()
                 last_name_tag.send_keys(last_name)
 
                 #click next button
-                print('################ "Next" ################')
+                logger.info('Click "Next"')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Next selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Next" button on name step')
+                    raise WebDriverException('Could not advance past name entry step')
                 time.sleep(WAIT*2)
 
-                print('################ 2st step of Creation Wizard. ################')
-                print('################ Birthday & Gender ################')
+                logger.info('2nd step of Creation Wizard.')
+                logger.info('Birthday & Gender')
                 # Date   
                 WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['acc_day']))).send_keys(birthday.split('/')[1])
                 
@@ -424,17 +456,22 @@ def main():
                 acc_gender.select_by_value('1')
 
                #click next button
-                print('################ Click "Next" Buton ################')
+                logger.info('Click "Next" Button (birthday step)')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Next selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Next" button on birthday step')
+                    raise WebDriverException('Could not advance past birthday step')
                 time.sleep(WAIT*2)
 
                 # set username
-                print('################ Set User Name ################')
+                logger.info('Set User Name')
                 if user_name_manual == "":
                     rand_5_digit_num = random.randint(10000,99999)
                     user_name = first_name +"."+ last_name
@@ -443,124 +480,162 @@ def main():
                     user_name = user_name_manual
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['username_select']))).click()
-                except:
-                    pass
+                except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                    logger.debug('Username select option not found (may not be present): %s', e)
                 try:
                     user_name_tag = WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['username'])))
                     user_name_tag.clear()
-                    print(user_name)
+                    logger.info('Username: %s', user_name)
                     time.sleep(WAIT/2)
                     user_name_tag.send_keys(user_name)
-                # time.sleep(WAIT*1000)
-                except:
-                    pass
+                except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                    logger.error('Failed to find or fill username field: %s', e)
+                    raise
 
                 #click next button
-                print('################ Click "Next" Buton ################')
+                logger.info('Click "Next" Button (username step)')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Next selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Next" button on username step')
+                    raise WebDriverException('Could not advance past username step')
                 time.sleep(WAIT*2)
-                print('################ Check Username Validation ################')
+                logger.info('Check Username Validation')
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['username_warning'])))
                     user_name_manual = ""
-                    print("Invalid")
+                    logger.warning('Username "%s" is invalid, retrying...', user_name)
                     username_try = username_try + 1
                     continue
-                except:
-                    print("Valid")
-                    pass
+                except TimeoutException:
+                    logger.info('Username "%s" is valid', user_name)
 
                 # set password
-                print('################ Set Password ################')
+                logger.info('Set Password')
                 passwd_tag =WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['password'])))
                 passwd_tag.clear()
                 passwd_tag.send_keys(password)
 
-                print('################ Set Confirm Password ################')
+                logger.info('Set Confirm Password')
                 confirmwd_tag = WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['confirm_password'])))
                 confirmwd_tag.clear()
                 confirmwd_tag.send_keys(password)
 
                 #click next button
-                print('################ Click "Next" Buton ################')
+                logger.info('Click "Next" Button (password step)')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Next selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Next" button on password step')
+                    raise WebDriverException('Could not advance past password step')
                 time.sleep(WAIT*2)
 
-                print('################ Check Phone Verification ################')
+                logger.info('Check Phone Verification')
                 without_verification = False
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['acc_day'])))
                     without_verification = True
-                    print("No. It doesn't require.")
+                    logger.info('Phone verification not required')
                     break
-                except:
-                    print("Yes. It requires")
-                    pass
-                print('################ Input Phone Number ################')
+                except TimeoutException:
+                    logger.info('Phone verification is required')
+                logger.info('Input Phone Number')
                 try:
                     phone_number_input = WebDriverWait(driver, WAIT*3).until(EC.presence_of_element_located((By.XPATH, SELECTORS['phone_number'])))
                     time.sleep(WAIT)
                     break
-                except:
+                except TimeoutException as e:
+                    logger.warning('Phone number input not found (attempt %d/%d): %s', username_try+1, REQUEST_MAX_TRY, e)
                     username_try = username_try + 1
             number = ""
             activationId = ""
             count = 0
             if without_verification == False:
-                print('################ Get Phone Number from SMS_Activate ################')
+                logger.info('Get Phone Number from SMS_Activate')
                 while(count < REQUEST_MAX_TRY):
-                    res = requests.get(url=sms_activate_url,params = phone_request_params)
+                    try:
+                        res = requests.get(url=sms_activate_url, params=phone_request_params, timeout=30)
+                        res.raise_for_status()
+                    except (ConnectionError, Timeout) as e:
+                        logger.error('Network error contacting SMS-Activate: %s', e)
+                        count = count + 1
+                        time.sleep(WAIT)
+                        continue
+                    except RequestException as e:
+                        logger.error('HTTP error from SMS-Activate: %s', e)
+                        count = count + 1
+                        time.sleep(WAIT)
+                        continue
                     data = res.text
-                    print(data)
+                    logger.info('SMS-Activate response: %s', data)
                     if "ACCESS_NUMBER" in data:
                         activationId = data.split(':')[1]
                         number = data.split(':')[2]
                         
                         number = '+'+ number
-                        print(number)
+                        logger.info('Phone number received: %s', number)
                         break
                     if "NO_BALANCE" in data:
-                        print("Check your Balance in sms-activate.")
-                        exit()
+                        logger.error('SMS-Activate balance is zero. Top up your account.')
+                        raise SystemExit(1)
                     count = count+1
                     time.sleep(WAIT)
                 if number == '':
-                    print("################ Cannot get phone number: ", REQUEST_MAX_TRY, " times retrial. ################")
+                    logger.error('Cannot get phone number after %d attempts', REQUEST_MAX_TRY)
                     raise Exception("Go to next account.")
                 
                 phone_number_input.send_keys(number)
 
                 #click next button
-                print('################ Click "Next" Buton ################')
+                logger.info('Click "Next" Button (phone step)')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Next selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Next" button on phone step')
+                    raise WebDriverException('Could not advance past phone number step')
 
-                print('################ Get SMS Code from SMS_Activate ################')
+                logger.info('Get SMS Code from SMS_Activate')
                 time.sleep(WAIT)
 
+                SMS_CODE_MAX_WAIT = 60
                 count_status = 0
                 code = ''
-                while(True):
-                # while(count_status < REQUEST_MAX_TRY):
+                while(count_status < SMS_CODE_MAX_WAIT):
                     status_param['id'] = activationId
-                    print(status_param)
-                    res_code = requests.get(url=sms_activate_url,params = status_param)
+                    logger.debug('Polling SMS status: %s', status_param)
+                    try:
+                        res_code = requests.get(url=sms_activate_url, params=status_param, timeout=30)
+                        res_code.raise_for_status()
+                    except (ConnectionError, Timeout) as e:
+                        logger.warning('Network error polling SMS code: %s', e)
+                        count_status = count_status + 1
+                        time.sleep(WAIT*5)
+                        continue
+                    except RequestException as e:
+                        logger.warning('HTTP error polling SMS code: %s', e)
+                        count_status = count_status + 1
+                        time.sleep(WAIT*5)
+                        continue
                     data_code = res_code.text
-                    print(data_code)
+                    logger.info('SMS status response: %s', data_code)
                     if "STATUS_OK" in data_code:
                         code = data_code.split(':')[1]
                         break
@@ -569,23 +644,28 @@ def main():
                     time.sleep(WAIT*5)
 
                 if code == '':
-                    print('Cannot receive code from sms_activate: ',REQUEST_MAX_TRY, " times retrial")
+                    logger.error('Cannot receive SMS code after %d polling attempts', SMS_CODE_MAX_WAIT)
                     raise Exception("Go to next account.")
 
-                print('################ Verify Phone Code ################')  
+                logger.info('Verify Phone Code')
                 WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['code']))).send_keys(code)
 
                 #click next button
-                print('################ Click "Verify" Buton ################')
+                logger.info('Click "Verify" Button')
+                clicked = False
                 for selector in SELECTORS['next']:
                     try:
                         WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                        clicked = True
                         break
-                    except:
-                        pass
+                    except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                        logger.debug('Verify selector %s failed: %s', selector, e)
+                if not clicked:
+                    logger.error('Failed to click "Verify" button')
+                    raise WebDriverException('Could not click verify button')
 
             time.sleep(WAIT*2)
-            print('################ Clear Account Phone Number ################')
+            logger.info('Clear Account Phone Number')
             # WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['acc_phone_number']))).clear()
 
             # print('################ Account Birthday ################')
@@ -607,36 +687,56 @@ def main():
             # acc_gender = Select(select_acc_gender)
             # acc_gender.select_by_value('1')
 
-            print('################ Click "Next" Buton ################')
+            logger.info('Click "Next" Button (final step)')
+            clicked = False
             for selector in SELECTORS['next']:
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                    clicked = True
                     break
-                except:
-                    pass
-            print('################ Click "I agree" Buton ################')
+                except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                    logger.debug('Next selector %s failed: %s', selector, e)
+            if not clicked:
+                logger.warning('Could not click "Next" on final step')
+
+            logger.info('Click "I agree" Button')
             time.sleep(WAIT)
 
             # Scroll to click "I agree"
             driver.execute_script("window.scrollTo(0, 800)") 
             time.sleep(WAIT)
+            clicked = False
             for selector in SELECTORS['next']:
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, selector))).click()
+                    clicked = True
                     break
-                except:
-                    pass
+                except (TimeoutException, NoSuchElementException, ElementNotInteractableException) as e:
+                    logger.debug('I agree selector %s failed: %s', selector, e)
+            if not clicked:
+                logger.warning('Could not click "I agree" button')
+
             time.sleep(WAIT*3)
-            print('################ Save to Created.txt ################')
-            f = open('Created.txt', 'a')
-            f.write(user_name + "\t" + password + "\t" +birthday + "\t"+ number + "\n")
-            f.close()
+            logger.info('Save to Created.txt')
+            try:
+                with open('Created.txt', 'a') as f:
+                    f.write(user_name + "\t" + password + "\t" +birthday + "\t"+ number + "\n")
+            except IOError as e:
+                logger.error('Failed to write to Created.txt: %s', e)
 
             driver.quit()
         except Exception as e:
-            print(e)
+            logger.error('Account creation failed for user %d: %s', i, e, exc_info=True)
+        finally:
             if driver is not None:
-                driver.quit()
+                try:
+                    driver.quit()
+                except Exception:
+                    pass
 
-    user_info_file.close()
-main()
+    if not AUTO_GENERATE_UERINFO:
+        user_info_file.close()
+
+
+if __name__ == '__main__':
+    main()
