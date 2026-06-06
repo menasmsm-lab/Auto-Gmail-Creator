@@ -86,14 +86,49 @@ SITE_LIST = [
     'https://lightning-bolt.webflow.io/'
 ]
 proxy_list = None
-with open("./data/Proxy_DB.csv", 'r') as proxy_list_file:
-    proxy_list = csv.reader(proxy_list_file)
-    proxy_list = list(proxy_list)
+try:
+    with open("./data/Proxy_DB.csv", 'r') as proxy_list_file:
+        proxy_list = csv.reader(proxy_list_file)
+        proxy_list = list(proxy_list)
+except FileNotFoundError:
+    proxy_list = []
 
 def generatePassword():
     chars = string.ascii_uppercase + string.ascii_lowercase + string.digits + string.punctuation
     size = random.randint(8, 12)
     return ''.join(random.choice(chars) for x in range(size))
+
+def generate_username(first_name, last_name, user_name_manual=""):
+    if user_name_manual:
+        return user_name_manual
+    rand_5_digit_num = random.randint(10000, 99999)
+    user_name = first_name + "." + last_name
+    return user_name.lower() + str(rand_5_digit_num)
+
+def generate_birthday():
+    month = str(random.randint(1, 12))
+    day = str(random.randint(1, 28))
+    year = str(random.randint(1980, 1999))
+    return month + "/" + day + "/" + year
+
+def parse_sms_response(data):
+    if "ACCESS_NUMBER" in data:
+        activation_id = data.split(':')[1]
+        number = data.split(':')[2]
+        return {"status": "success", "activation_id": activation_id, "number": "+" + number}
+    if "NO_BALANCE" in data:
+        return {"status": "no_balance"}
+    return {"status": "error", "raw": data}
+
+def parse_sms_code(data):
+    if "STATUS_OK" in data:
+        return data.split(':')[1]
+    return ""
+
+def load_csv_data(filepath):
+    with open(filepath, 'r') as f:
+        reader = csv.reader(f)
+        return list(reader)
 
 def getRandomeUserAgent():
     UAGENTS = [
@@ -305,7 +340,7 @@ def main():
                 first_name = random.choice(first_names)[0]
                 last_name = random.choice(last_names)[0]
                 password = generatePassword()
-                birthday = str(random.randint(1,12)) + "/" + str(random.randint(1,28)) + "/" +  str(random.randint(1980,1999))
+                birthday = generate_birthday()
                 user_name_manual = ""
                 print(first_name + "\t" + last_name + "\t" + password + '\t' + birthday)
             else:
@@ -435,12 +470,7 @@ def main():
 
                 # set username
                 print('################ Set User Name ################')
-                if user_name_manual == "":
-                    rand_5_digit_num = random.randint(10000,99999)
-                    user_name = first_name +"."+ last_name
-                    user_name = user_name.lower() + str(rand_5_digit_num)
-                else:
-                    user_name = user_name_manual
+                user_name = generate_username(first_name, last_name, user_name_manual)
                 try:
                     WebDriverWait(driver, WAIT).until(EC.presence_of_element_located((By.XPATH, SELECTORS['username_select']))).click()
                 except:
@@ -522,14 +552,13 @@ def main():
                     res = requests.get(url=sms_activate_url,params = phone_request_params)
                     data = res.text
                     print(data)
-                    if "ACCESS_NUMBER" in data:
-                        activationId = data.split(':')[1]
-                        number = data.split(':')[2]
-                        
-                        number = '+'+ number
+                    result = parse_sms_response(data)
+                    if result["status"] == "success":
+                        activationId = result["activation_id"]
+                        number = result["number"]
                         print(number)
                         break
-                    if "NO_BALANCE" in data:
+                    if result["status"] == "no_balance":
                         print("Check your Balance in sms-activate.")
                         exit()
                     count = count+1
@@ -561,8 +590,8 @@ def main():
                     res_code = requests.get(url=sms_activate_url,params = status_param)
                     data_code = res_code.text
                     print(data_code)
-                    if "STATUS_OK" in data_code:
-                        code = data_code.split(':')[1]
+                    code = parse_sms_code(data_code)
+                    if code:
                         break
 
                     count_status = count_status + 1
@@ -639,4 +668,6 @@ def main():
                 driver.quit()
 
     user_info_file.close()
-main()
+
+if __name__ == "__main__":
+    main()
