@@ -11,6 +11,8 @@ from selenium.webdriver.common.proxy import Proxy, ProxyType
 from selenium.common.exceptions import *
 from webdriver_manager.chrome import ChromeDriverManager
 from webdriver_manager.firefox import GeckoDriverManager
+import os
+import sys
 import time
 import random
 import datetime
@@ -33,9 +35,13 @@ WAIT = 4
 # Max Retry to get phone number from sms-activate.org
 REQUEST_MAX_TRY = 10
 
-# Your SMS-Activate API key
-API_KEY = "8e49fdB90d0209c085dd1df56cedf00e" #9b6b9eb50d0A30---------d9b7495b
-COUNTRY_CODE = "175" #i.e, Austrailian country code, See country table in sms-activate. I often use Australian phone number and it works almost always.
+# Your SMS-Activate API key (loaded from environment variable)
+API_KEY = os.environ.get("SMS_ACTIVATE_API_KEY", "")
+if not API_KEY:
+    print("WARNING: SMS_ACTIVATE_API_KEY environment variable is not set.")
+    print("Set it via: export SMS_ACTIVATE_API_KEY='your_key_here'")
+    sys.exit(1)
+COUNTRY_CODE = os.environ.get("SMS_ACTIVATE_COUNTRY_CODE", "175")
 
 sms_activate_url = "https://sms-activate.org/stubs/handler_api.php"
 phone_request_params = {
@@ -180,22 +186,19 @@ def setDriver():
     # Secure Connection
     # seleniumwire_options['verify_ssl'] = True
 
-    # Set Proxy
+    # Set Proxy (loaded from environment variable)
     # proxy = getProxy() # Rotating proxy
-    SOCKS_PROXY = "socks5://14ab1e7131541:39d813de77@198.143.22.234:12324" # Fixed proxy, i.e socks5://14ab1e7131541:39d813de77@176.103.246.143:12324
-    # SOCKS_PROXY = "socks5://user:pass@ip:port" # Fixed proxy, i.e socks5://14ab1e7131541:39d813de77@176.103.246.143:12324
-    # SOCKS_PROXY = 'socks5://158.69.225.110:59166'
+    SOCKS_PROXY = os.environ.get("SOCKS_PROXY", "")  # e.g. socks5://user:pass@ip:port
 
     # https://pypi.org/project/free-proxy/
     try:
         random_proxy = FreeProxy(timeout=1).get()
         print('################ Use FreeProxy library to get HTTP proxy ################')
-    except:
+    except Exception:
         print('################ Use Proxy DB to get HTTP proxy ################')
         random_proxy = "http://"+ random.choice(proxy_list)[0]
 
     HTTP_PROXY = random_proxy
-    print(HTTP_PROXY)
     # HTTPS_PROXY = "https://user:pass@ip:port"
 
     # Proxy
@@ -208,9 +211,10 @@ def setDriver():
     ## Https proxy
     # proxy_options['https'] = HTTPS_PROXY
 
-    ## Socks proxy
-    proxy_options['http'] = SOCKS_PROXY
-    proxy_options['https'] = SOCKS_PROXY
+    ## Socks proxy (only if configured)
+    if SOCKS_PROXY:
+        proxy_options['http'] = SOCKS_PROXY
+        proxy_options['https'] = SOCKS_PROXY
 
     seleniumwire_options['proxy'] = proxy_options
     # prox = Proxy()
@@ -244,8 +248,11 @@ def setDriver():
     options.add_argument("disable-popup-blocking")
     options.add_argument("disable-notifications")
     options.add_argument("disable-popup-blocking")
-    options.add_argument('--ignore-ssl-errors=yes')
-    options.add_argument('--ignore-certificate-errors')
+    # NOTE: SSL verification is enabled by default for security.
+    # Only uncomment these lines if you explicitly need to bypass SSL checks
+    # in a trusted local environment:
+    # options.add_argument('--ignore-ssl-errors=yes')
+    # options.add_argument('--ignore-certificate-errors')
 
     # options.add_argument('--headless') # UI
     # options.add_argument("--incognito")
@@ -307,7 +314,7 @@ def main():
                 password = generatePassword()
                 birthday = str(random.randint(1,12)) + "/" + str(random.randint(1,28)) + "/" +  str(random.randint(1980,1999))
                 user_name_manual = ""
-                print(first_name + "\t" + last_name + "\t" + password + '\t' + birthday)
+                print(first_name + "\t" + last_name + "\t" + "****" + '\t' + birthday)
             else:
                 row = user_infos[i]
                 if "Firstname" == row[0]:
@@ -317,7 +324,7 @@ def main():
                 last_name = row[1]
                 password = row[2]
                 birthday = row[3]
-                print(first_name + "\t" + last_name + "\t" + password + '\t' + birthday)
+                print(first_name + "\t" + last_name + "\t" + "****" + '\t' + birthday)
             try:
                 user_name_manual = row[4]
             except:
@@ -519,7 +526,7 @@ def main():
             if without_verification == False:
                 print('################ Get Phone Number from SMS_Activate ################')
                 while(count < REQUEST_MAX_TRY):
-                    res = requests.get(url=sms_activate_url,params = phone_request_params)
+                    res = requests.get(url=sms_activate_url, params=phone_request_params, timeout=30)
                     data = res.text
                     print(data)
                     if "ACCESS_NUMBER" in data:
@@ -558,7 +565,7 @@ def main():
                 # while(count_status < REQUEST_MAX_TRY):
                     status_param['id'] = activationId
                     print(status_param)
-                    res_code = requests.get(url=sms_activate_url,params = status_param)
+                    res_code = requests.get(url=sms_activate_url, params=status_param, timeout=30)
                     data_code = res_code.text
                     print(data_code)
                     if "STATUS_OK" in data_code:
